@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  schedule:
+    - cron: "47 20 * * *" # 02:17 IST
   push:
     branches: [main]
   pull_request:

@@ -1,16 +1,20 @@
-# Customer Churn Prediction — MLOps Project
+# Customer churn prediction
 
-A complete, production-style MLOps project for predicting customer churn. It replaces the previous minimal pipeline with a full end-to-end system: **synthetic data generation → preprocessing → model training → experiment tracking → model registry → REST API serving → tests → CI/CD → Docker**.
+[![CI](https://github.com/shaikahad-tech/ML-ops-/actions/workflows/ci.yml/badge.svg)](https://github.com/shaikahad-tech/ML-ops-/actions/workflows/ci.yml) · [Model card](MODEL_CARD.md) · [Prediction API](mlops/serving/app.py)
 
-The project is fully self-contained — it generates its own synthetic customer dataset, so there are no external data downloads and every run is reproducible.
+This project estimates whether a telecom customer will leave using synthetic data you can generate locally. It packages preprocessing and the classifier together so the API applies the same transformations used during training.
 
----
+## Reproduce a training run
 
-## What it does
+The [CI configuration](configs/ci.yaml) generates 800 synthetic records and trains a 30-tree random forest with a fixed seed. The job logs the experiment to MLflow and skips model registration. Results describe the simulated dataset only.
 
-Predicts whether a telecom customer will churn (`1`) or stay (`0`) based on features like tenure, monthly charges, support calls, contract type, and payment method. A `RandomForestClassifier` wrapped in a scikit-learn `Pipeline` (preprocessing + model in one artifact) is trained, tracked with **MLflow**, registered to the **Model Registry**, and served via **FastAPI**.
+With Python 3.11 or 3.12 in a fresh virtual environment, run the following from the repository root.
 
----
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt -e .
+python run.py train --config configs/ci.yaml
+python -m pytest -q
+```
 
 ## Project structure
 
@@ -61,17 +65,18 @@ python run.py data --config configs/default.yaml
 # 3. Train (logs to MLflow, registers the model)
 python run.py train --config configs/default.yaml
 
-# 4. Serve the model
+# 4. Serve the model (keep this terminal open)
 python run.py serve --port 8000
 
-# 5. Test
+# 5. Test in a second terminal with the same environment
 pytest -v
 ```
 
 Or with Make:
 
 ```bash
-make install data train test serve
+make install data train test
+make serve
 ```
 
 ---
