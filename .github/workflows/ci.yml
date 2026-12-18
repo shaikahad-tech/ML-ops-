@@ -2,7 +2,7 @@ name: CI
 
 on:
   schedule:
-    - cron: "47 20 * * *" # 02:17 IST
+    - cron: "47 20 * * *" # 02:17 IST next day
   push:
     branches: [main]
   pull_request:
@@ -22,6 +22,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
 
       - name: Install dependencies
         run: |
@@ -42,9 +43,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install ruff
         run: pip install ruff
       - name: Lint
         run: ruff check mlops tests run.py
       - name: Format check
         run: ruff format --check mlops tests run.py
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          tags: churn-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

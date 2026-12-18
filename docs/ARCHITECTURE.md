@@ -1,47 +1,59 @@
-# MLOps Platform Architecture
+# Architecture
 
-## System Overview
+## Overview
+
+A production-style MLOps reference project for telecom customer churn prediction.
+Self-contained: synthetic data generation, training, experiment tracking, model
+serving, and CI — no external services required.
+
 ```
-┌──────────┬──────────┬──────────┬──────────┬──────────────────┐
-│  Data    │ Features  │ Training │ Serving  │  Monitoring       │
-│  Layer   │  Layer    │  Layer   │  Layer   │  Layer            │
-│ (Phase 3)│ (Phase 4) │(Phase 6) │(Phase 10)│ (Phase 11)        │
-├──────────┴──────────┴──────────┴──────────┴──────────────────┤
-│              Pipeline Orchestration (Phase 12)                │
-├──────────────────────────────────────────────────────────────┤
-│        CI/CD (Phase 14)  │  Infra (Phase 15)  │  K8s (20)    │
-└──────────────────────────────────────────────────────────────┘
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│    Data     │────▶│  Training   │────▶│  Registry   │────▶│  Serving    │
+│  Generation │     │  (sklearn)  │     │  (MLflow)   │     │  (FastAPI)  │
+└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
+       │                   │                   │                   │
+       └───────────────────┴───────────────────┴───────────────────┘
+                              │
+                    ┌─────────────────┐
+                    │   CI / Tests    │
+                    │  (GitHub Actions)│
+                    └─────────────────┘
 ```
+
+## Components
+
+| Component | Path | Description |
+|-----------|------|-------------|
+| Config | `mlops/config.py` | Dataclass-based config, YAML loading, CLI overrides, fingerprinting |
+| Data generation | `mlops/data/generate.py` | Synthetic customer data with logistic churn signal |
+| Preprocessing | `mlops/data/preprocess.py` | sklearn ColumnTransformer + Pipeline (train/serve parity) |
+| Training | `mlops/train.py` | Model fit, evaluation, MLflow logging, model registration |
+| Serving | `mlops/serving/app.py` | FastAPI prediction API with web UI |
+| CLI | `run.py` | Unified entry point: `data` / `train` / `serve` |
+| Tests | `tests/` | Unit + integration tests (pytest) |
+| CI | `.github/workflows/ci.yml` | Test, lint, Docker build on push/PR |
 
 ## Data Flow
-1. Data Generation → Synthetic customer data
-2. Data Validation → Schema, quality, statistical checks
-3. Feature Engineering → Derived features + preprocessing
-4. Feature Store → Offline (parquet) + online (redis)
-5. Training → Multi-model (RF/XGB/LGBM/Ensemble) + HPO
-6. Experiment Tracking → MLflow with model comparison
-7. Model Registry → Versioning with staging→production
-8. Evaluation → Metrics, ROC/PR curves, fairness
-9. Serving → FastAPI with A/B testing, canary, batching
-10. Monitoring → Drift detection, prediction logging, alerts
-11. Pipeline → DAG with retries and scheduled retraining
 
-## Component Details
-- **Config (P2):** Pydantic schemas, YAML+env+CLI, fingerprinting
-- **Data (P3):** CSV/Parquet/SQL/S3 connectors + DVC versioning
-- **Features (P4):** Registry, derived features, sklearn pipeline
-- **Validation (P5):** Schema, quality metrics, null/dup detection
-- **Training (P6):** RF/XGB/LGBM/Ensemble + Optuna HPO
-- **Tracking (P7):** MLflow, model comparison, lineage
-- **Evaluation (P8):** Metrics, ROC/PR, fairness/bias
-- **Registry (P9):** Versioning, staging→production, approval
-- **Serving (P10):** FastAPI, A/B, canary, batch, Prometheus
-- **Monitoring (P11):** PSI drift, prediction log, alerts, health
-- **Orchestration (P12):** DAG, retries, scheduled retraining
-- **Feature Store (P13):** Offline/online, point-in-time, freshness
-- **CI/CD (P14):** GitHub Actions, multi-env, security scan
-- **Infra (P15):** Docker Compose, Terraform, Prometheus, Grafana
-- **Security (P16):** JWT, API keys, audit, PII
-- **Testing (P17):** Unit + integration, fixtures, coverage
-- **Performance (P19):** ONNX, quantization, caching, async batch
-- **Deployment (P20):** K8s, Helm, blue-green, release scripts
+1. **Generate** — synthetic customer records with a known churn signal
+2. **Split** — stratified train/test split (configurable ratio)
+3. **Train** — sklearn Pipeline (preprocessor + RandomForest), logged to MLflow
+4. **Register** — model versioned in MLflow Model Registry
+5. **Serve** — FastAPI loads latest registered model, exposes `/predict`, `/predict/batch`, `/health`, `/ready`
+
+## Design Principles
+
+- **Config-driven** — every parameter lives in YAML, overridable via CLI
+- **Reproducible** — fixed seeds, config fingerprinting, deterministic splits
+- **Train/serve parity** — the same `Pipeline` artifact is used in training and serving
+- **Structured logging** — consistent format across modules
+- **Self-contained** — synthetic data means zero external dependencies
+- **Tested** — unit tests per module + end-to-end smoke test
+
+## Deployment Options
+
+- **Local**: `python run.py serve` or `make serve`
+- **Docker**: `docker build -t churn-api .` then `docker run -p 8000:8000 churn-api`
+- **Docker Compose**: `docker-compose up` (API + optional training container)
+- **Kubernetes**: manifests in `deploy/kubernetes/` (Deployment, Service, HPA, Ingress)
+- **Helm**: chart in `deploy/helm/`

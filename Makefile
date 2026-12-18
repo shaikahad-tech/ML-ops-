@@ -20,10 +20,10 @@ serve:  ## Start the API server
 	uvicorn mlops.serving.app:app --host 0.0.0.0 --port 8000 --reload
 
 lint:  ## Lint
-	ruff check mlops tests run.py || true
+	ruff check mlops tests run.py
 
 format:  ## Format code
-	ruff format mlops tests run.py || true
+	ruff format mlops tests run.py
 
 clean:  ## Remove generated artifacts
 	rm -rf mlruns data/*.csv *.log metrics.json .pytest_cache __pycache__ .ruff_cache

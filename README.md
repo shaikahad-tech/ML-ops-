@@ -36,18 +36,18 @@ python -m pytest -q
 │   │   └── preprocess.py     # Feature engineering pipeline (ColumnTransformer)
 │   └── serving/
 │       └── app.py            # FastAPI prediction API
-├── tests/                    # Unit + end-to-end tests (pytest)
-├── .github/workflows/ci.yml  # GitHub Actions: test + lint on push/PR
+├── tests/                    # Unit + integration tests (pytest)
+├── .github/workflows/ci.yml  # GitHub Actions: test + lint + Docker build
 ├── Dockerfile                # Serve the API
 ├── Dockerfile.serving        # Multi-stage: train inside build, then serve
 ├── docker-compose.yaml       # Local dev: API + optional training container
 ├── Makefile                  # make train / make test / make serve
-├── pyproject.toml            # Ruff lint + format config
+├── pyproject.toml            # Build system + Ruff lint + format config
 ├── .pre-commit-config.yaml
 ├── requirements.txt
 ├── requirements-dev.txt
-├── setup.py
-└── run.py                    # Unified CLI: data / train / serve
+├── run.py                    # Unified CLI: data / train / serve
+├── LICENSE                   # MIT
 ```
 
 ---
@@ -155,10 +155,11 @@ docker run -p 8000:8000 churn-api
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request:
 
-- Installs dependencies across Python 3.11 and 3.12
+- Installs dependencies across Python 3.11 and 3.12 (with pip cache)
 - Runs the full test suite
 - Runs a training smoke test with `configs/ci.yaml`
 - Lints and format-checks with Ruff
+- Builds the Docker image to verify it compiles
 
 ---
 

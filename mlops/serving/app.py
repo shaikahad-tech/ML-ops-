@@ -89,7 +89,7 @@ def _load_model():
             "No registered model 'churn-classifier' found. "
             "Run training first or set MLOPS_MODEL_PATH."
         )
-    latest = sorted(versions, key=lambda v: v.version, reverse=True)[0]
+    latest = max(versions, key=lambda v: int(v.version))
     return mlflow.sklearn.load_model(f"models:/churn-classifier/{latest.version}"), latest.version
 
 
@@ -103,6 +103,15 @@ def get_model():
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    try:
+        get_model()
+        return {"status": "ready"}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Model not ready: {exc}") from exc
 
 
 @app.post("/predict", response_model=PredictionResponse)
