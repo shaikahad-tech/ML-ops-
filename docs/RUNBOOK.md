@@ -52,7 +52,7 @@ IMAGE_REGISTRY=your-registry.example.com/team \
   ./deploy/scripts/release.sh 0.2.1
 ```
 
-The script runs frozen tests/lint, builds through `Dockerfile.serving`, generates `dist/VERSION-sbom.cdx.json`, scans for CRITICAL/HIGH vulnerabilities, and only then pushes when `IMAGE_REGISTRY` is set. Without a registry it leaves the image and SBOM local. The ECR repository must have immutable tags and scan-on-push enabled (the Terraform configuration does both).
+The script runs frozen tests/lint, builds through `Dockerfile.serving`, generates `dist/VERSION-sbom.cdx.json`, and blocks release on fixable CRITICAL/HIGH OS-package findings. It writes `dist/VERSION-libraries.json` as an informational Python-library audit while MLflow 2.x is supported. It only pushes when `IMAGE_REGISTRY` is set. Without a registry it leaves the image and reports local. The ECR repository must have immutable tags and scan-on-push enabled (the Terraform configuration does both).
 
 ## Kubernetes and Helm
 
@@ -60,7 +60,9 @@ Validate before applying:
 
 ```bash
 helm template mlops-api deploy/helm --namespace mlops
-kubeconform -strict deploy/kubernetes/*.yaml
+kubeconform -strict -kubernetes-version 1.32.0 \
+  -schema-location 'deploy/schemas/{{ .ResourceKind }}{{ .KindSuffix }}.json' \
+  deploy/kubernetes/*.yaml
 ```
 
 Create secrets in the target namespace before deployment:
