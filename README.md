@@ -95,6 +95,6 @@ The configuration enables S3 encryption, versioning, public-access blocks, bucke
 
 ## CI and releases
 
-GitHub Actions uses commit-SHA-pinned actions, read-only workflow permissions, concurrency control, job timeouts, frozen dependencies, tests, lint/format checks, Helm/Kubernetes/Terraform validation, container smoke tests, Trivy vulnerability scans, and CycloneDX SBOM artifacts.
+GitHub Actions uses commit-SHA-pinned actions, read-only workflow permissions, concurrency control, job timeouts, frozen dependencies, tests, lint/format checks, offline strict Helm/Kubernetes validation with vendored schemas, Terraform validation, container smoke tests, Trivy vulnerability scans, and CycloneDX SBOM artifacts.
 
-`deploy/scripts/release.sh VERSION` runs the same checks, builds the baked-model image, generates an SBOM, scans for CRITICAL/HIGH vulnerabilities, and only then pushes when `IMAGE_REGISTRY` is set. Trivy must be installed. Use a new immutable version for every release.
+`deploy/scripts/release.sh VERSION` runs the same checks, builds the baked-model image, generates an SBOM, and blocks release on fixable CRITICAL/HIGH OS-package findings. Python library findings are written to `dist/VERSION-libraries.json` as an informational audit while MLflow 2.x is supported. The script only pushes when `IMAGE_REGISTRY` is set. Trivy must be installed. Use a new immutable version for every release.
