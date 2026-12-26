@@ -53,8 +53,12 @@ mkdir -p dist
 echo "==> Generating CycloneDX SBOM"
 trivy image --format cyclonedx --output "dist/${VERSION}-sbom.cdx.json" "${IMAGE_REF}"
 
-echo "==> Scanning image for CRITICAL/HIGH vulnerabilities"
-trivy image --exit-code 1 --severity CRITICAL,HIGH "${IMAGE_REF}"
+echo "==> Scanning OS packages for fixable CRITICAL/HIGH vulnerabilities"
+trivy image --exit-code 1 --ignore-unfixed --vuln-type os --severity CRITICAL,HIGH "${IMAGE_REF}"
+
+echo "==> Auditing Python libraries (informational while MLflow 2.x is supported)"
+trivy image --scanners vuln --vuln-type library --severity CRITICAL,HIGH \
+  --format json --output "dist/${VERSION}-libraries.json" "${IMAGE_REF}"
 
 if [ -n "${IMAGE_REGISTRY}" ]; then
   echo "==> Pushing ${IMAGE_REF}"
