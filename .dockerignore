@@ -1,0 +1,62 @@
+# Version control, CI, and local Docker metadata
+.git
+.github
+.gitignore
+.gitattributes
+.dockerignore
+Dockerfile
+Dockerfile.serving
+docker-compose.yaml
+
+# Python environments, caches, and build outputs
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+*$py.class
+*.egg
+*.egg-info
+build
+dist
+*.whl
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.pyright
+.tox
+.nox
+.coverage
+.coverage.*
+htmlcov
+
+# Tests, documentation, and deployment definitions are not runtime inputs
+tests
+docs
+deploy
+infra
+
+# Local data, training runs, exported models, and logs
+data
+artifacts
+mlruns
+model
+models
+*.csv
+*.log
+metrics.json
+run.log
+
+# Environment files and possible local credentials
+.env
+.env.*
+*.pem
+*.key
+
+# Editors, operating systems, and other local noise
+.vscode
+.idea
+*.swp
+.DS_Store
+Thumbs.db
+node_modules

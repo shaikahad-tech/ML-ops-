@@ -1,189 +1,100 @@
 # Customer churn prediction
 
-[![CI](https://github.com/shaikahad-tech/ML-ops-/actions/workflows/ci.yml/badge.svg)](https://github.com/shaikahad-tech/ML-ops-/actions/workflows/ci.yml) · [Model card](MODEL_CARD.md) · [Prediction API](mlops/serving/app.py)
-
-This project estimates whether a telecom customer will leave using synthetic data you can generate locally. It packages preprocessing and the classifier together so the API applies the same transformations used during training.
-
-## Reproduce a training run
-
-The [CI configuration](configs/ci.yaml) generates 800 synthetic records and trains a 30-tree random forest with a fixed seed. The job logs the experiment to MLflow and skips model registration. Results describe the simulated dataset only.
-
-With Python 3.11 or 3.12 in a fresh virtual environment, run the following from the repository root.
-
-```bash
-python -m pip install -r requirements.txt -r requirements-dev.txt -e .
-python run.py train --config configs/ci.yaml
-python -m pytest -q
-```
-
-## Project structure
-
-```
-.
-├── configs/
-│   ├── default.yaml          # Full-size training config
-│   └── ci.yaml               # Lightweight config for CI / smoke tests
-├── data/                     # Generated CSVs land here (gitignored)
-├── mlops/
-│   ├── __init__.py
-│   ├── __main__.py           # python -m mlops ...
-│   ├── config.py             # Dataclass config + YAML loading + CLI overrides
-│   ├── logging_utils.py      # Structured logging
-│   ├── train.py              # Training + evaluation + MLflow logging
-│   ├── train_pipeline.py     # CLI entry-point: data → train
-│   ├── data/
-│   │   ├── generate.py       # Synthetic customer data generation
-│   │   └── preprocess.py     # Feature engineering pipeline (ColumnTransformer)
-│   └── serving/
-│       └── app.py            # FastAPI prediction API
-├── tests/                    # Unit + integration tests (pytest)
-├── .github/workflows/ci.yml  # GitHub Actions: test + lint + Docker build
-├── Dockerfile                # Serve the API
-├── Dockerfile.serving        # Multi-stage: train inside build, then serve
-├── docker-compose.yaml       # Local dev: API + optional training container
-├── Makefile                  # make train / make test / make serve
-├── pyproject.toml            # Build system + Ruff lint + format config
-├── .pre-commit-config.yaml
-├── requirements.txt
-├── requirements-dev.txt
-├── run.py                    # Unified CLI: data / train / serve
-├── LICENSE                   # MIT
-```
-
----
+A reproducible MLOps reference project for telecom customer churn prediction. It includes synthetic data generation, training, MLflow tracking, a FastAPI serving API, a baked-model container, Kubernetes/Helm deployment, and Terraform infrastructure.
 
 ## Quick start
 
-```bash
-# 1. Install
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
-
-# 2. Generate data
-python run.py data --config configs/default.yaml
-
-# 3. Train (logs to MLflow, registers the model)
-python run.py train --config configs/default.yaml
-
-# 4. Serve the model (keep this terminal open)
-python run.py serve --port 8000
-
-# 5. Test in a second terminal with the same environment
-pytest -v
-```
-
-Or with Make:
+Use Python 3.12 (the version verified by CI) and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-make install data train test
-make serve
+uv sync --frozen --extra dev
+uv run --frozen mlops train --config configs/default.yaml
+uv run --frozen mlops evaluate --config configs/default.yaml --data data/test.csv --source-alias candidate
+uv run --frozen mlops promote --config configs/default.yaml --data data/test.csv --source-alias candidate --target-alias champion
+uv run --frozen pytest -q
+uv run --frozen mlops serve --host 127.0.0.1 --port 8000
 ```
 
----
-
-## API usage
-
-Once the server is running (`make serve`):
+The equivalent hash-pinned pip installation is:
 
 ```bash
-# Health check
-curl http://localhost:8000/health
-
-# Single prediction
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "tenure_months": 3,
-    "monthly_charges": 89.5,
-    "total_charges": 250.0,
-    "num_support_calls": 4,
-    "num_products": 1,
-    "contract_type": "Month-to-month",
-    "internet_service": "Fiber optic",
-    "payment_method": "Electronic check"
-  }'
+python -m pip install --require-hashes -r requirements-dev.txt
+python -m pip install --no-deps -e .
 ```
 
-Response:
+`requirements.txt` contains runtime dependencies and `requirements-dev.txt` contains runtime plus development dependencies. Both are generated from `uv.lock`; do not edit them manually. Regenerate them with the commands in their headers after updating the lockfile.
 
-```json
-{
-  "churn_probability": 0.8721,
-  "churn_label": 1,
-  "model_version": "1"
-}
-```
-
-Batch predictions are available at `POST /predict/batch`.
-
----
-
-## Configuration
-
-All configuration is driven by YAML files in `configs/` and can be overridden via CLI flags. See `configs/default.yaml` for every available option.
+## CLI
 
 ```bash
-python run.py train --seed 7 --run-name experiment-b
+uv run --frozen mlops data --config configs/default.yaml
+uv run --frozen mlops train --config configs/default.yaml
+uv run --frozen mlops evaluate --config configs/default.yaml --data data/test.csv --source-alias candidate
+uv run --frozen mlops promote --config configs/default.yaml --data data/test.csv --source-alias candidate --target-alias champion
+uv run --frozen mlops export --config configs/default.yaml --source-alias champion --output exported-model
+uv run --frozen mlops drift --reference data/train.csv --current data/test.csv
 ```
 
----
+Exports include `serving_config.json` (including the decision threshold and model identity) and a complete `SHA256SUMS` manifest. Production serving verifies both before deserializing the model and refuses to start without threshold metadata unless `MLOPS_DECISION_THRESHOLD` is explicitly supplied.
 
-## Docker
+## API
 
 ```bash
-# Build
-docker build -t churn-api .
-
-# Train inside a container (creates a registered model in ./mlruns)
-docker run --rm -v "$PWD/mlruns:/app/mlruns" -v "$PWD/data:/app/data" churn-api \
-  python run.py train --config configs/default.yaml
-
-# Serve
-docker run -p 8000:8000 -v "$PWD/mlruns:/app/mlruns" churn-api
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/ready
+curl -X POST http://127.0.0.1:8000/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"tenure_months":3,"monthly_charges":89.5,"total_charges":250.0,"num_support_calls":4,"num_products":1,"contract_type":"Month-to-month","internet_service":"Fiber optic","payment_method":"Electronic check"}'
 ```
 
-Multi-stage (trains during build, serves in the final image):
+`POST /predict/batch` accepts 1–1000 rows and streamed request bodies are capped at 2 MiB. Production requires `X-API-Key` or `Authorization: Bearer …`; requests are rate-limited by default, interactive docs are disabled, and internal exception details are not returned to clients. `/metrics` is authenticated and is not exposed by the default public Ingress. See [docs/API.md](docs/API.md).
+
+## Containers
+
+Build the self-contained image (training and quality-gated promotion happen during the build):
 
 ```bash
-docker build -t churn-api -f Dockerfile.serving .
-docker run -p 8000:8000 churn-api
+docker build -f Dockerfile.serving -t mlops-api:0.2.0 .
 ```
 
----
+Both Dockerfiles use a digest-pinned base image, hash-pinned build tooling, a frozen dependency lock, and UID/GID 10001. The serving runtime contains only the application, frozen environment, and verified model—not `.git`, tests, training data, or MLflow run history.
 
-## CI/CD
+For local development, `docker compose up --build` binds the API to loopback and applies read-only root filesystem, tmpfs, capability-drop, no-new-privileges, memory, CPU, and PID controls.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request:
-
-- Installs dependencies across Python 3.11 and 3.12 (with pip cache)
-- Runs the full test suite
-- Runs a training smoke test with `configs/ci.yaml`
-- Lints and format-checks with Ruff
-- Builds the Docker image to verify it compiles
-
----
-
-## Experiment tracking
-
-Training runs are logged to **MLflow** with a local file store (`./mlruns`). To view the MLflow UI:
+For a production-style local run, supply an API key explicitly:
 
 ```bash
-mlflow ui --backend-store-uri file:./mlruns --port 5000
+export MLOPS_API_KEY="$(openssl rand -hex 32)"
+docker run --rm --read-only --tmpfs /tmp:uid=10001,gid=10001,mode=1777 \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8000:8000 -e MLOPS_ENV=production -e MLOPS_REQUIRE_AUTH=true \
+  -e MLOPS_API_KEY "mlops-api:0.2.0"
+curl -H "X-API-Key: ${MLOPS_API_KEY}" http://127.0.0.1:8000/ready
 ```
 
-Each run logs:
-- Model hyperparameters and config fingerprint
-- Metrics: accuracy, precision, recall, F1, ROC-AUC
-- The model artifact (sklearn pipeline)
-- Registered model version in the Model Registry
+## Kubernetes and Helm
 
----
+Create the API credential and TLS secrets in the target namespace before applying manifests. Do not commit either secret.
 
-## Design principles
+```bash
+kubectl create namespace mlops
+kubectl -n mlops create secret generic mlops-api-credentials \
+  --from-literal=api-key="$(openssl rand -hex 32)"
+kubectl -n mlops create secret tls mlops-api-tls \
+  --cert=/path/to/tls.crt --key=/path/to/tls.key
+kubectl apply -f deploy/kubernetes/
+# Or:
+helm upgrade --install mlops-api deploy/helm --namespace mlops --create-namespace
+```
 
-- **Config-driven, not hardcoded** — every parameter lives in YAML
-- **Reproducible** — fixed seeds, config fingerprinting, deterministic splits
-- **Train/serve parity** — the same `Pipeline` artifact is used in training and serving
-- **Structured logging** — consistent format across modules
-- **Self-contained** — synthetic data generation means zero external dependencies
-- **Tested** — unit tests for each module + an end-to-end smoke test
+The manifests use non-root pods, read-only root filesystems, dropped capabilities, seccomp, no service-account token, an empty RBAC role, TLS-only ingress, and ingress/monitoring-plus-DNS-only network policy. Use an immutable image tag or an image digest; the Terraform ECR repository is immutable and scans on push.
+
+## Terraform
+
+The configuration enables S3 encryption, versioning, public-access blocks, bucket-owner ACL enforcement, and TLS-only policies; immutable/scanning ECR; encrypted multi-AZ RDS; and encrypted, authenticated, multi-AZ Redis. State uses an encrypted S3 backend with native locking. See [docs/RUNBOOK.md](docs/RUNBOOK.md) for backend initialization and required secret inputs.
+
+## CI and releases
+
+GitHub Actions uses commit-SHA-pinned actions, read-only workflow permissions, concurrency control, job timeouts, frozen dependencies, tests, lint/format checks, Helm/Kubernetes/Terraform validation, container smoke tests, Trivy vulnerability scans, and CycloneDX SBOM artifacts.
+
+`deploy/scripts/release.sh VERSION` runs the same checks, builds the baked-model image, generates an SBOM, scans for CRITICAL/HIGH vulnerabilities, and only then pushes when `IMAGE_REGISTRY` is set. Trivy must be installed. Use a new immutable version for every release.

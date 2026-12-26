@@ -1,37 +1,131 @@
+# Default values for the baked-model mlops-api chart.
 replicaCount: 3
+
 image:
   repository: mlops-api
-  tag: latest
-  pullPolicy: IfNotPresent
+  tag: "0.2.0"
+  # Optional immutable digest. When set, it takes precedence over tag.
+  digest: ""
+  pullPolicy: Always
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: mlops-api
+
 service:
   type: ClusterIP
   port: 80
+  targetPort: 8000
+
 ingress:
   enabled: true
-  host: mlops.local
+  className: nginx
+  # Additional annotations only; required TLS annotations are set by the template.
+  annotations: {}
+  hosts:
+    - name: mlops.local
+      # Keep /metrics off the public Ingress. Prometheus scrapes the internal
+      # Service directly with Bearer authentication; do not add a catch-all
+      # prefix or a /metrics path here.
+      paths:
+        - path: /
+          pathType: Exact
+        - path: /predict
+          pathType: Exact
+        - path: /predict/batch
+          pathType: Exact
+        - path: /model/info
+          pathType: Exact
+        - path: /health
+          pathType: Exact
+        - path: /ready
+          pathType: Exact
+        - path: /static
+          pathType: Prefix
+  # Create this secret with kubectl before installing the chart.
+  tls:
+    - secretName: mlops-api-tls
+      hosts:
+        - mlops.local
+
+serviceAccount:
+  create: true
+  name: ""
+  automountToken: false
+  annotations: {}
+
+# The API needs no Kubernetes API permissions; the template creates an empty
+# Role and RoleBinding to make that intent explicit.
+rbac:
+  enabled: true
+
+env:
+  - name: MLOPS_MODEL_PATH
+    value: /app/model
+
+security:
+  environment: production
+  requireAuth: true
+  apiKeySecretName: mlops-api-credentials
+  apiKeySecretKey: api-key
+  rateLimitPerMinute: 60
+  disableDocs: true
+  requireModelManifest: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
 resources:
   requests:
-    memory: 512Mi
     cpu: 500m
+    memory: 512Mi
   limits:
+    cpu: "1"
     memory: 1Gi
-    cpu: 1000m
+
+probes:
+  liveness:
+    path: /health
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readiness:
+    path: /ready
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 3
+
 autoscaling:
   enabled: true
   minReplicas: 3
   maxReplicas: 10
   targetCPUUtilization: 70
-env:
-  MLFLOW_TRACKING_URI: "http://mlflow:5000"
-  MODEL_NAME: "churn-classifier"
-  MODEL_WARMUP_ON_START: "true"
-redis:
+  targetMemoryUtilization: 80
+
+pdb:
   enabled: true
-  auth:
-    enabled: false
-mlflow:
+  minAvailable: 2
+
+networkPolicy:
   enabled: true
-monitoring:
-  enabled: true
-  prometheus: true
-  grafana: true
+  ingressNamespaces:
+    - ingress-nginx
+    - monitoring
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns

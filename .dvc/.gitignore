@@ -1,0 +1,12 @@
+/config.local
+/tmp
+/logs
+/state
+/cache
+/index
+/history
+/snapshots
+/rules
+/run
+/run-cache
+/lock

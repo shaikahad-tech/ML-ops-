@@ -1,0 +1,75 @@
+# Stable ingress. Argo Rollouts clones this resource and adds NGINX canary
+# annotations; its backend must remain the stable Service.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlops-api
+  labels:
+    app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+spec:
+  ingressClassName: nginx
+  tls:
+    - secretName: mlops-api-tls
+      hosts:
+        - mlops.local
+  rules:
+    - host: mlops.local
+      http:
+        paths:
+          # Do not add a catch-all prefix: /metrics is scraped internally and
+          # must not become a public endpoint through this Ingress.
+          - path: /
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /predict
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /predict/batch
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /model/info
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /ready
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /static
+            pathType: Prefix
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http

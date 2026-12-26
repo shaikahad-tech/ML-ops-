@@ -1,5 +1,5 @@
 # Default configuration for the churn-prediction MLOps project.
-# Every value here can be overridden on the CLI: --seed, --run-name, etc.
+# Shared defaults. CLI flags override seed, output directory, experiment/run names, and tracking URI.
 
 seed: 42
 version: "v1"
@@ -19,6 +19,7 @@ model:
   min_samples_leaf: 2
   random_state: 42
   class_weight: "balanced_subsample"
+  decision_threshold: 0.5
 
 train:
   experiment_name: "churn-prediction"

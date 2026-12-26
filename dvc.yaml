@@ -1,0 +1,35 @@
+stages:
+  data:
+    cmd: python -m mlops data --config configs/default.yaml --output-dir .
+    deps:
+      - configs/default.yaml
+      - mlops/
+      - pyproject.toml
+      - uv.lock
+    outs:
+      - data/train.csv
+      - data/test.csv
+  train:
+    cmd: python -m mlops train --config configs/default.yaml --train-path data/train.csv --test-path data/test.csv --output-dir .
+    deps:
+      - data/train.csv
+      - data/test.csv
+      - configs/default.yaml
+      - mlops/
+    outs:
+      - metrics.json
+  evaluate:
+    cmd: python -m mlops evaluate --config configs/default.yaml --data data/test.csv --alias candidate --output evaluation.json
+    deps:
+      - data/test.csv
+      - metrics.json
+    outs:
+      - evaluation.json
+  drift:
+    cmd: python -m mlops drift --reference data/train.csv --current data/test.csv --output drift-report.json
+    deps:
+      - data/train.csv
+      - data/test.csv
+      - mlops/drift.py
+    outs:
+      - drift-report.json

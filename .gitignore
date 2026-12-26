@@ -22,8 +22,15 @@ env/
 # Data and model artifacts
 data/*.csv
 mlruns/
+outputs/
+exported/
+.dvc/*
+!.dvc/config
+!.dvc/.gitignore
 *.log
 metrics.json
+drift.json
+*.registry-write.lock
 
 # Testing
 .pytest_cache/

@@ -1,0 +1,25 @@
+{{- if .Values.rbac.enabled }}
+# No Kubernetes API permissions are required by the serving pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "mlops-api.fullname" . }}
+  labels:
+    {{- include "mlops-api.labels" . | nindent 4 }}
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "mlops-api.fullname" . }}
+  labels:
+    {{- include "mlops-api.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "mlops-api.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ include "mlops-api.fullname" . }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

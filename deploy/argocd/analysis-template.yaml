@@ -1,0 +1,53 @@
+# The scrape jobs are named mlops-api (stable) and mlops-api-canary. Filtering
+# by job is essential: both ReplicaSets belong to the same Rollout and pod-name
+# prefixes alone cannot distinguish them. The vector fallbacks are failure
+# signals, not success defaults: missing canary metrics produce 0 for the
+# success rate and 1 second for latency, both of which fail the conditions.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: mlops-api-slo
+  labels:
+    app: mlops-api
+spec:
+  args:
+    - name: prometheus-address
+      value: http://prometheus.monitoring.svc.cluster.local:9090
+  metrics:
+    # A zero-traffic canary must not pass because 0/0 and histogram NaN
+    # comparisons are false. This independent volume gate fails closed when
+    # the canary has no requests (or no scrape data).
+    - name: canary-request-volume
+      interval: 60s
+      count: 5
+      failureCondition: result[0] <= 0
+      provider:
+        prometheus:
+          address: "{{=.Args.prometheus-address}}"
+          query: |
+            sum(rate(mlops_requests_total{job="mlops-api-canary"}[5m])) or vector(0)
+    - name: successful-rate
+      interval: 60s
+      count: 5
+      failureCondition: result[0] < 0.99
+      provider:
+        prometheus:
+          address: "{{=.Args.prometheus-address}}"
+          query: |
+            (
+              sum(rate(mlops_requests_total{job="mlops-api-canary",status!~"5.."}[5m]))
+              /
+              sum(rate(mlops_requests_total{job="mlops-api-canary"}[5m]))
+            ) or vector(0)
+    - name: p95-latency
+      interval: 60s
+      count: 5
+      failureCondition: result[0] > 0.5
+      provider:
+        prometheus:
+          address: "{{=.Args.prometheus-address}}"
+          query: |
+            histogram_quantile(
+              0.95,
+              sum(rate(mlops_request_duration_seconds_bucket{job="mlops-api-canary"}[5m])) by (le)
+            ) or vector(1)

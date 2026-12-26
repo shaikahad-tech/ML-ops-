@@ -1,0 +1,74 @@
+# Public API/UI paths only. /metrics is intentionally absent: Prometheus
+# scrapes the internal Service with Bearer authentication instead.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlops-api
+  labels:
+    app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: mlops-platform
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+spec:
+  ingressClassName: nginx
+  tls:
+    - secretName: mlops-api-tls
+      hosts:
+        - mlops.local
+  rules:
+    - host: mlops.local
+      http:
+        paths:
+          - path: /
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /predict
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /predict/batch
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /model/info
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /ready
+            pathType: Exact
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http
+          - path: /static
+            pathType: Prefix
+            backend:
+              service:
+                name: mlops-api
+                port:
+                  name: http

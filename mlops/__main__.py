@@ -1,6 +1,6 @@
-"""__main__ shim so ``python -m mlops`` dispatches to the CLI."""
+"""Support ``python -m mlops`` without relying on the repository's run.py."""
 
-from run import main
+from mlops.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

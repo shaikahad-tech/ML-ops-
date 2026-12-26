@@ -1,0 +1,113 @@
+{{- if .Values.autoscaling.enabled }}
+  {{- $minReplicas := required "autoscaling.minReplicas is required when autoscaling is enabled" .Values.autoscaling.minReplicas }}
+  {{- $maxReplicas := required "autoscaling.maxReplicas is required when autoscaling is enabled" .Values.autoscaling.maxReplicas }}
+  {{- if gt (int $minReplicas) (int $maxReplicas) }}{{ fail "autoscaling.minReplicas must not exceed autoscaling.maxReplicas" }}{{ end }}
+{{- end }}
+{{- $initialReplicas := .Values.replicaCount }}
+{{- if .Values.autoscaling.enabled }}
+{{- $initialReplicas = .Values.autoscaling.minReplicas }}
+{{- end }}
+{{- if and .Values.pdb.enabled .Values.pdb.minAvailable (lt (int $initialReplicas) (int .Values.pdb.minAvailable)) }}
+{{- fail "initial replicas must be at least pdb.minAvailable" }}
+{{- end }}
+{{- if eq .Values.security.environment "production" }}
+  {{- if not .Values.security.requireAuth }}{{ fail "production requires security.requireAuth=true" }}{{ end }}
+  {{- if not .Values.security.requireModelManifest }}{{ fail "production requires security.requireModelManifest=true" }}{{ end }}
+  {{- if not .Values.security.disableDocs }}{{ fail "production requires security.disableDocs=true" }}{{ end }}
+  {{- if le (int .Values.security.rateLimitPerMinute) 0 }}{{ fail "production requires a positive rate limit" }}{{ end }}
+  {{- if not .Values.ingress.tls }}{{ fail "production ingress requires TLS" }}{{ end }}
+  {{- if .Values.serviceAccount.automountToken }}{{ fail "production must not automount the service account token" }}{{ end }}
+  {{- if not .Values.podSecurityContext.runAsNonRoot }}{{ fail "production requires runAsNonRoot" }}{{ end }}
+  {{- if ne (int .Values.podSecurityContext.runAsUser) 10001 }}{{ fail "production must use UID 10001" }}{{ end }}
+  {{- if ne .Values.podSecurityContext.seccompProfile.type "RuntimeDefault" }}{{ fail "production requires RuntimeDefault seccomp" }}{{ end }}
+  {{- if not .Values.securityContext.readOnlyRootFilesystem }}{{ fail "production requires a read-only root filesystem" }}{{ end }}
+  {{- if .Values.securityContext.allowPrivilegeEscalation }}{{ fail "production must disable privilege escalation" }}{{ end }}
+  {{- if not (has "ALL" .Values.securityContext.capabilities.drop) }}{{ fail "production must drop all capabilities" }}{{ end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mlops-api.fullname" . }}
+  labels:
+    {{- include "mlops-api.labels" . | nindent 4 }}
+spec:
+  # Provide a safe initial count on install. During HPA-managed upgrades, omit
+  # replicas so Helm does not reset the current HPA-controlled count.
+  {{- if or (not .Values.autoscaling.enabled) .Release.IsInstall }}
+  replicas: {{ if .Values.autoscaling.enabled }}{{ .Values.autoscaling.minReplicas }}{{ else }}{{ .Values.replicaCount }}{{ end }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mlops-api.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "mlops-api.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "mlops-api.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          env:
+            {{- toYaml .Values.env | nindent 12 }}
+            - name: MLOPS_ENV
+              value: {{ .Values.security.environment | quote }}
+            - name: MLOPS_REQUIRE_MODEL_MANIFEST
+              value: {{ .Values.security.requireModelManifest | quote }}
+            - name: MLOPS_REQUIRE_AUTH
+              value: {{ .Values.security.requireAuth | quote }}
+            {{- if .Values.security.requireAuth }}
+            - name: MLOPS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "security.apiKeySecretName is required" .Values.security.apiKeySecretName }}
+                  key: {{ required "security.apiKeySecretKey is required" .Values.security.apiKeySecretKey }}
+            {{- end }}
+            - name: MLOPS_RATE_LIMIT_PER_MINUTE
+              value: {{ .Values.security.rateLimitPerMinute | quote }}
+            - name: MLOPS_DISABLE_DOCS
+              value: {{ .Values.security.disableDocs | quote }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

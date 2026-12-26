@@ -1,68 +1,393 @@
 name: CI
 
 on:
-  schedule:
-    - cron: "47 20 * * *" # 02:17 IST next day
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "47 20 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  python:
+    name: Python tests, lint, and wheel
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12"]
-
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.12"
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-          pip install -e .
-
-      - name: Run tests
-        run: pytest -v
-
-      - name: Run training smoke test
-        run: python run.py train --config configs/ci.yaml
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.12
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: "3.12"
-          cache: pip
-      - name: Install ruff
-        run: pip install ruff
-      - name: Lint
-        run: ruff check mlops tests run.py
-      - name: Format check
-        run: ruff format --check mlops tests run.py
 
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      - name: Build API image
-        uses: docker/build-push-action@v6
+      - name: Set up uv 0.11.30
+        uses: astral-sh/setup-uv@2af22b5b2dcfc0729ee842c635f300f1fc5a9e9a # v5.0.0
         with:
-          context: .
-          file: ./Dockerfile
-          push: false
-          tags: churn-api:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          version: 0.11.30
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Verify the production environment first, then install the locked dev
+      # tools needed by the test and lint steps.
+      - name: Install frozen runtime dependencies
+        run: uv sync --frozen
+
+      - name: Install frozen development dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Run pytest
+        run: uv run --frozen pytest -v
+
+      - name: Audit locked Python dependencies (report only)
+        run: |
+          uv export --frozen --no-dev --no-emit-project --output-file /tmp/mlops-runtime-requirements.txt >/tmp/mlops-runtime-export.log
+          # Keep the MLflow 2.x-compatible lockfile audit informational while
+          # dependency remediation is planned separately. JSON output lets us
+          # distinguish vulnerabilities from fatal collection/network errors.
+          audit_json=/tmp/mlops-pip-audit.json
+          audit_error=/tmp/mlops-pip-audit.stderr
+          rm -f "${audit_json}" "${audit_error}"
+          audit_status=0
+          uv run --frozen pip-audit --strict --format json --progress-spinner off \
+            --output "${audit_json}" -r /tmp/mlops-runtime-requirements.txt \
+            2>"${audit_error}" || audit_status=$?
+          cat "${audit_error}" >&2
+          audit_valid=false
+          if [ -s "${audit_json}" ] && uv run --frozen python - "${audit_json}" "${audit_status}" <<'PY'
+          import json
+          import sys
+
+          path, raw_status = sys.argv[1:]
+          try:
+              with open(path, encoding="utf-8") as handle:
+                  payload = json.load(handle)
+              dependencies = payload["dependencies"]
+              if not isinstance(dependencies, list):
+                  raise TypeError("dependencies must be a list")
+              count = sum(len(item.get("vulns", [])) for item in dependencies)
+          except (OSError, ValueError, KeyError, TypeError):
+              raise SystemExit(1)
+          status = int(raw_status)
+          if (status == 0 and count != 0) or (status == 1 and count == 0):
+              raise SystemExit(1)
+          if status not in {0, 1}:
+              raise SystemExit(1)
+          print(f"Validated pip-audit JSON: {count} known vulnerabilities")
+          PY
+          then
+            audit_valid=true
+          fi
+          if [ "${audit_status}" -eq 0 ] && [ "${audit_valid}" = true ]; then
+            echo "No known vulnerabilities in locked runtime dependencies."
+          elif [ "${audit_status}" -eq 1 ] && [ "${audit_valid}" = true ]; then
+            echo "::warning::pip-audit found known vulnerabilities; see the JSON report."
+          else
+            echo "pip-audit did not produce a valid audit result; failing the job." >&2
+            exit 1
+          fi
+
+      - name: Run Ruff lint
+        run: uv run --frozen ruff check .
+
+      - name: Check Ruff formatting
+        run: uv run --frozen ruff format --check .
+
+      - name: Build wheel
+        run: uv build --wheel --out-dir dist
+
+      - name: Inspect wheel contents and metadata
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheels = sorted(Path("dist").glob("*.whl"))
+          if len(wheels) != 1:
+              raise SystemExit(f"Expected one wheel, found: {wheels}")
+          wheel = wheels[0]
+          with ZipFile(wheel) as archive:
+              names = set(archive.namelist())
+              required = {
+                  "mlops/__main__.py",
+                  "mlops/cli.py",
+                  "mlops/serving/app.py",
+              }
+              missing = required - names
+              if missing:
+                  raise SystemExit(f"Wheel is missing {sorted(missing)}")
+              metadata_files = [name for name in names if name.endswith(".dist-info/METADATA")]
+              if len(metadata_files) != 1:
+                  raise SystemExit(f"Expected one wheel METADATA file, found: {metadata_files}")
+              metadata = archive.read(metadata_files[0]).decode("utf-8")
+              if "Name: mlops-churn" not in metadata:
+                  raise SystemExit("Wheel metadata has an unexpected project name")
+          print(f"Inspected {wheel}: required modules and metadata are present")
+          PY
+
+      - name: Install wheel and smoke test CLI
+        run: |
+          python -m venv /tmp/mlops-wheel-venv
+          /tmp/mlops-wheel-venv/bin/pip install --quiet --require-hashes -r requirements.txt
+          /tmp/mlops-wheel-venv/bin/pip install --quiet --no-deps dist/*.whl
+          /tmp/mlops-wheel-venv/bin/mlops --help
+          /tmp/mlops-wheel-venv/bin/python -m mlops --help
+          test -f /tmp/mlops-wheel-venv/lib/python3.12/site-packages/mlops/serving/static/index.html
+
+      - name: Generate SBOM and scan source
+        uses: aquasecurity/trivy-action@1f0aa582c8c8f5f7639610d6d38baddfea4fdcee # v0.9.2
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: cyclonedx
+          output: sbom.cdx.json
+          severity: CRITICAL,HIGH
+          exit-code: 1
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mlops-sbom
+          path: sbom.cdx.json
+
+  container:
+    name: Docker build and container smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12 for smoke assertions
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+
+      # These are local builds only; CI never pushes an image or workflow.
+      - name: Build general API image
+        run: docker build --file Dockerfile --tag mlops-churn-api:ci .
+
+      - name: Smoke test general image liveness
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id="$(docker run --detach --publish 127.0.0.1::8000 mlops-churn-api:ci)"
+          cleanup() {
+            docker logs "$container_id" || true
+            docker rm --force "$container_id" || true
+          }
+          trap cleanup EXIT
+          host_port="$(docker port "$container_id" 8000/tcp | sed -E 's/.*:([0-9]+)$/\1/')"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent "http://127.0.0.1:${host_port}/health"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "General image did not become live" >&2
+          exit 1
+
+      - name: Scan general API image
+        uses: aquasecurity/trivy-action@1f0aa582c8c8f5f7639610d6d38baddfea4fdcee # v0.9.2
+        with:
+          image-ref: mlops-churn-api:ci
+          severity: CRITICAL,HIGH
+          exit-code: 1
+
+      - name: Build baked-model serving image
+        run: docker build --file Dockerfile.serving --tag mlops-churn-serving:ci .
+
+      - name: Scan serving image
+        uses: aquasecurity/trivy-action@1f0aa582c8c8f5f7639610d6d38baddfea4fdcee # v0.9.2
+        with:
+          image-ref: mlops-churn-serving:ci
+          severity: CRITICAL,HIGH
+          exit-code: 1
+
+      - name: Generate serving image SBOM
+        uses: aquasecurity/trivy-action@1f0aa582c8c8f5f7639610d6d38baddfea4fdcee # v0.9.2
+        with:
+          image-ref: mlops-churn-serving:ci
+          format: cyclonedx
+          output: serving-sbom.cdx.json
+
+      - name: Upload serving image SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mlops-serving-image-sbom
+          path: serving-sbom.cdx.json
+
+      - name: Smoke test /ready and /predict in a real container
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id="$(docker run --detach --publish 127.0.0.1::8000 mlops-churn-serving:ci)"
+          cleanup() {
+            docker logs "$container_id" || true
+            docker rm --force "$container_id" || true
+          }
+          trap cleanup EXIT
+
+          host_port="$(docker port "$container_id" 8000/tcp | sed -E 's/.*:([0-9]+)$/\1/')"
+          test -n "$host_port"
+          ready=false
+          for attempt in $(seq 1 60); do
+            if [[ "$(docker inspect --format '{{.State.Running}}' "$container_id")" != "true" ]]; then
+              echo "Serving container exited before becoming ready" >&2
+              exit 1
+            fi
+            if curl --fail --silent "http://127.0.0.1:${host_port}/ready" > /tmp/mlops-ready.json; then
+              ready=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            echo "Serving container did not become ready" >&2
+            exit 1
+          fi
+          cat /tmp/mlops-ready.json
+
+          curl --fail --silent --show-error \
+            --request POST "http://127.0.0.1:${host_port}/predict" \
+            --header 'Content-Type: application/json' \
+            --data '{
+              "tenure_months": 12,
+              "monthly_charges": 85.5,
+              "total_charges": 1026.0,
+              "num_support_calls": 2,
+              "num_products": 2,
+              "contract_type": "Month-to-month",
+              "internet_service": "Fiber optic",
+              "payment_method": "Electronic check"
+            }' > /tmp/mlops-predict.json
+          cat /tmp/mlops-predict.json
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          ready = json.loads(Path("/tmp/mlops-ready.json").read_text(encoding="utf-8"))
+          prediction = json.loads(Path("/tmp/mlops-predict.json").read_text(encoding="utf-8"))
+          assert ready.get("status") == "ready", ready
+          assert 0.0 <= prediction["churn_probability"] <= 1.0, prediction
+          assert prediction["churn_label"] in (0, 1), prediction
+          assert prediction["model_version"], prediction
+          print("Container /ready and /predict smoke test passed")
+          PY
+
+  manifests:
+    name: Helm, Kubernetes, and Terraform validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate deployment shell scripts
+        run: bash -n deploy/scripts/*.sh
+
+      - name: Set up Helm 3.17.3
+        uses: azure/setup-helm@b7246b12e77f7134dc2d460a3d5bad15bbe29390 # v4.1.0
+        with:
+          version: v3.17.3
+
+      - name: Install kubeconform 0.6.7 with a verified release checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=kubeconform-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location \
+            "https://github.com/yannh/kubeconform/releases/download/v0.6.7/${archive}" \
+            --output "/tmp/${archive}"
+          printf '%s  %s\n' \
+            '95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73' \
+            "/tmp/${archive}" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/kubeconform"
+          tar -xzf "/tmp/${archive}" -C "$RUNNER_TEMP/kubeconform" kubeconform
+          echo "$RUNNER_TEMP/kubeconform" >> "$GITHUB_PATH"
+
+      - name: Set up Terraform 1.10.5
+        uses: hashicorp/setup-terraform@97f030cf6dc0b4f5e0da352c7bca9cca34579800 # v3.1.0
+        with:
+          terraform_version: 1.10.5
+
+      - name: Render Helm chart
+        run: helm template mlops-platform deploy/helm --namespace mlops > /tmp/mlops-helm.yaml
+
+      - name: Validate Helm replica and PDB guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          if helm template mlops-api deploy/helm --set autoscaling.enabled=true --set autoscaling.minReplicas=1 >/dev/null 2>&1; then
+            echo "Autoscaling minReplicas must satisfy the PDB" >&2
+            exit 1
+          fi
+          if helm template mlops-api deploy/helm --set autoscaling.enabled=false --set replicaCount=1 >/dev/null 2>&1; then
+            echo "Static replicas must satisfy the PDB" >&2
+            exit 1
+          fi
+          if helm template mlops-api deploy/helm --set autoscaling.minReplicas=5 --set autoscaling.maxReplicas=2 >/dev/null 2>&1; then
+            echo "HPA minReplicas must not exceed maxReplicas" >&2
+            exit 1
+          fi
+          if helm template mlops-api deploy/helm --set security.environment=prod >/dev/null 2>&1; then
+            echo "Unknown security.environment values must be rejected" >&2
+            exit 1
+          fi
+          for path_type in Prefix ImplementationSpecific; do
+            if helm template mlops-api deploy/helm --set 'ingress.hosts[0].paths[0].path=/meta' --set "ingress.hosts[0].paths[0].pathType=${path_type}" >/dev/null 2>&1; then
+              echo "Ingress prefixes must not expose metrics" >&2
+              exit 1
+            fi
+          done
+          if helm template mlops-api deploy/helm --set 'ingress.annotations.nginx\.ingress\.kubernetes\.io/ssl-redirect=false' >/dev/null 2>&1; then
+            echo "Managed ingress security annotations cannot be overridden" >&2
+            exit 1
+          fi
+          if helm template mlops-api deploy/helm --is-upgrade --show-only templates/deployment.yaml | grep -q '^  replicas:'; then
+            echo "HPA-managed upgrades must not reset replicas" >&2
+            exit 1
+          fi
+
+      - name: Validate rendered Helm manifests offline
+        run: kubeconform -strict -summary -kubernetes-version 1.32.0 /tmp/mlops-helm.yaml
+
+      - name: Validate Kubernetes manifests offline
+        run: kubeconform -strict -summary -kubernetes-version 1.32.0 deploy/kubernetes/*.yaml
+
+      - name: Validate Argo Rollouts manifests offline
+        run: kubeconform -strict -ignore-missing-schemas -summary deploy/argocd/*.yaml
+
+      - name: Check Terraform formatting
+        run: terraform -chdir=infra fmt -check -diff
+
+      - name: Initialize Terraform without a backend
+        run: terraform -chdir=infra init -backend=false -input=false
+
+      - name: Validate Terraform configuration
+        run: terraform -chdir=infra validate
+
+      - name: Test Terraform variable validations with mock AWS provider
+        run: terraform -chdir=infra test -no-color

@@ -44,8 +44,8 @@ def test_from_yaml_missing_file_raises(tmp_path: Path):
 def test_from_dict_defaults_for_missing_sections():
     cfg = Config.from_dict({"seed": 1})
     assert cfg.seed == 1
-    assert cfg.data == DataConfig()
-    assert cfg.model == ModelConfig()
+    assert cfg.data == DataConfig(random_state=1)
+    assert cfg.model == ModelConfig(random_state=1)
     assert cfg.train == TrainConfig()
 
 

@@ -1,59 +1,42 @@
 # Architecture
 
-## Overview
+## Flow
 
-A production-style MLOps reference project for telecom customer churn prediction.
-Self-contained: synthetic data generation, training, experiment tracking, model
-serving, and CI — no external services required.
-
-```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│    Data     │────▶│  Training   │────▶│  Registry   │────▶│  Serving    │
-│  Generation │     │  (sklearn)  │     │  (MLflow)   │     │  (FastAPI)  │
-└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
-       │                   │                   │                   │
-       └───────────────────┴───────────────────┴───────────────────┘
-                              │
-                    ┌─────────────────┐
-                    │   CI / Tests    │
-                    │  (GitHub Actions)│
-                    └─────────────────┘
+```text
+YAML config + CLI
+  → deterministic feature generation
+  → train-only calibration and stratified artifact persistence
+  → shared imputation/scaling/one-hot Pipeline
+  → held-out evaluation and MLflow run artifacts
+  → candidate registration and metric tags
+  → evaluated champion promotion
+  → local export with SHA256SUMS or registry alias serving
+  → FastAPI predictions, Prometheus metrics, and optional OTLP traces
 ```
 
 ## Components
 
-| Component | Path | Description |
-|-----------|------|-------------|
-| Config | `mlops/config.py` | Dataclass-based config, YAML loading, CLI overrides, fingerprinting |
-| Data generation | `mlops/data/generate.py` | Synthetic customer data with logistic churn signal |
-| Preprocessing | `mlops/data/preprocess.py` | sklearn ColumnTransformer + Pipeline (train/serve parity) |
-| Training | `mlops/train.py` | Model fit, evaluation, MLflow logging, model registration |
-| Serving | `mlops/serving/app.py` | FastAPI prediction API with web UI |
-| CLI | `run.py` | Unified entry point: `data` / `train` / `serve` |
-| Tests | `tests/` | Unit + integration tests (pytest) |
-| CI | `.github/workflows/ci.yml` | Test, lint, Docker build on push/PR |
+- `mlops.cli`: the only public command surface (`data`, `train`, `serve`, `evaluate`, `promote`, `export`, `drift`).
+- `mlops.config`: strict configuration and output path resolution.
+- `mlops.data`: deterministic generation, validation, imputation, and feature pipeline.
+- `mlops.train` / `mlops.registry`: evaluation, candidate/champion aliases, locked file-store writes, and export.
+- `mlops.serving`: alias/local model loading, bounded prediction APIs, security controls, and web UI.
+- `mlops.observability` / `mlops.telemetry`: Prometheus and optional OpenTelemetry.
+- `mlops.drift`: numeric and categorical PSI reports.
+- `deploy/`: standard Kubernetes, Helm, blue/green, and Argo Rollouts options.
+- `infra/`: AWS networking, storage, registry, database, cache, and remote state.
 
-## Data Flow
+## Deployment choices
 
-1. **Generate** — synthetic customer records with a known churn signal
-2. **Split** — stratified train/test split (configurable ratio)
-3. **Train** — sklearn Pipeline (preprocessor + RandomForest), logged to MLflow
-4. **Register** — model versioned in MLflow Model Registry
-5. **Serve** — FastAPI loads latest registered model, exposes `/predict`, `/predict/batch`, `/health`, `/ready`
+Use one delivery mechanism per environment. The baked serving image contains `/app/model` and does not need an MLflow service or shared volume. Registry-based deployments must use an authenticated SQL-backed MLflow server and encrypted artifact storage.
 
-## Design Principles
+The Argo Rollouts manifests use `mlops-api` as the stable Service/Ingress and `mlops-api-canary` as the canary Service. Apply the supporting base ServiceAccount/RBAC/PDB/NetworkPolicy resources and the Argo bundle instead of the base Deployment/HPA; the stable Service/Ingress copies are identical to the base resources. `trafficRouting.nginx.stableIngress` points at the stable backend. Helm uses `fullnameOverride: mlops-api` to keep resource names stable.
 
-- **Config-driven** — every parameter lives in YAML, overridable via CLI
-- **Reproducible** — fixed seeds, config fingerprinting, deterministic splits
-- **Train/serve parity** — the same `Pipeline` artifact is used in training and serving
-- **Structured logging** — consistent format across modules
-- **Self-contained** — synthetic data means zero external dependencies
-- **Tested** — unit tests per module + end-to-end smoke test
+Prometheus scrapes the internal stable and canary Services with Bearer credentials from `deploy/monitoring/prometheus.yml`; `/metrics` is deliberately absent from the public Ingress. Argo SLO queries filter `job="mlops-api-canary"` and use failure-valued fallbacks when metrics are missing.
 
-## Deployment Options
+## Reproducibility and integrity
 
-- **Local**: `python run.py serve` or `make serve`
-- **Docker**: `docker build -t churn-api .` then `docker run -p 8000:8000 churn-api`
-- **Docker Compose**: `docker-compose up` (API + optional training container)
-- **Kubernetes**: manifests in `deploy/kubernetes/` (Deployment, Service, HPA, Ingress)
-- **Helm**: chart in `deploy/helm/`
+- `uv.lock` is canonical for Python dependencies.
+- Container base images are digest-pinned and runtime users are non-root.
+- Exported models include `SHA256SUMS`; the serving image requires the manifest.
+- CI runs tests, lint, wheel install/CLI smoke tests, container readiness/prediction smoke tests, manifest validation, Terraform validation, dependency audit, SBOM generation, and image scanning.

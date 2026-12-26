@@ -1,0 +1,39 @@
+# Stable and canary Services are managed by Argo Rollouts. Both start with the
+# same selector; the controller adds the ReplicaSet pod-template hash as the
+# rollout progresses. The stable Service is identical to the base Service so
+# the Argo bundle can be applied without a second, conflicting traffic path.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-api
+  labels:
+    app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    app: mlops-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-api-canary
+  labels:
+    app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    app: mlops-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

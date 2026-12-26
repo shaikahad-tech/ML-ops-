@@ -1,0 +1,10 @@
+# Terraform working directory
+.terraform/
+
+# Local state and plans; remote state is configured in backend.tf
+*.tfstate
+*.tfstate.*
+*.tfplan
+
+# Terraform crash logs
+crash.log

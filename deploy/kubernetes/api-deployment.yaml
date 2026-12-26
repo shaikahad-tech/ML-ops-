@@ -1,9 +1,15 @@
+# Base Deployment for the baked-model churn API.
+# The image contains the trained model and SHA256SUMS at /app/model; no MLflow
+# server or shared writable volume is required.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mlops-api
   labels:
     app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: mlops-platform
 spec:
   replicas: 3
   selector:
@@ -18,42 +24,79 @@ spec:
     metadata:
       labels:
         app: mlops-api
+        app.kubernetes.io/name: mlops-api
+        app.kubernetes.io/component: api
     spec:
+      serviceAccountName: mlops-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
-      - name: api
-        image: mlops-api:latest
-        ports:
-        - containerPort: 8000
-        env:
-        - name: MLFLOW_TRACKING_URI
-          value: "http://mlflow:5000"
-        - name: MODEL_NAME
-          value: "churn-classifier"
-        - name: MODEL_WARMUP_ON_START
-          value: "true"
-        resources:
-          requests:
-            memory: "512Mi"
-            cpu: "500m"
-          limits:
-            memory: "1Gi"
-            cpu: "1000m"
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: 8000
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          httpGet:
-            path: /ready
-            port: 8000
-          initialDelaySeconds: 10
-          periodSeconds: 5
-        volumeMounts:
-        - name: mlruns
-          mountPath: /app/mlruns
+        - name: api
+          # The registry repository is IMMUTABLE; use a digest here when the
+          # release pipeline provides one.
+          image: mlops-api:0.2.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: MLOPS_ENV
+              value: production
+            - name: MLOPS_MODEL_PATH
+              value: /app/model
+            - name: MLOPS_REQUIRE_MODEL_MANIFEST
+              value: "true"
+            - name: MLOPS_REQUIRE_AUTH
+              value: "true"
+            - name: MLOPS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-api-credentials
+                  key: api-key
+            - name: MLOPS_RATE_LIMIT_PER_MINUTE
+              value: "60"
+            - name: MLOPS_DISABLE_DOCS
+              value: "true"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
       volumes:
-      - name: mlruns
-        persistentVolumeClaim:
-          claimName: mlruns-pvc
+        - name: tmp
+          emptyDir: {}

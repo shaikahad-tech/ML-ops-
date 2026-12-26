@@ -1,26 +1,39 @@
-# docker-compose for local development.
-# Brings up the API server with a shared MLflow tracking volume.
+# Local development only. The API is bound to loopback and runs with the same
+# non-root, read-only, capability-drop controls used in production.
 services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.serving
+    image: mlops-api:0.2.0
+    user: "10001:10001"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - MLFLOW_TRACKING_URI=file:./mlruns
-    volumes:
-      - ./mlruns:/app/mlruns
-      - ./data:/app/data
-    command: uvicorn mlops.serving.app:app --host 0.0.0.0 --port 8000
-
-  # Train once, then the api service can serve the registered model.
-  train:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    volumes:
-      - ./mlruns:/app/mlruns
-      - ./data:/app/data
-    command: python run.py train --config configs/default.yaml
-    profiles: ["train"]
+      MLOPS_MODEL_PATH: /app/model
+      MLOPS_REQUIRE_MODEL_MANIFEST: "true"
+      MLOPS_DISABLE_DOCS: "true"
+      MLOPS_RATE_LIMIT_PER_MINUTE: "60"
+      PYTHONUNBUFFERED: "1"
+    read_only: true
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128

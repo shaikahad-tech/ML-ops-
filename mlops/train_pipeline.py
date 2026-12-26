@@ -1,41 +1,33 @@
-"""CLI entry-point to run a full training pass.
-
-Usage:
-    python -m mlops.train_pipeline --config configs/default.yaml
-    python -m mlops.train_pipeline --seed 7 --run-name experiment-b
-"""
+"""Backward-compatible wrapper for the canonical training CLI."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
-from mlops.config import Config, add_common_args, load_config
-from mlops.data.generate import generate_customer_data, save_data
-from mlops.logging_utils import setup_logging
-from mlops.train import train
+from mlops.config import add_common_args
+
+
+def cli_main(argv: list[str]) -> int:
+    """Resolve the canonical CLI lazily so legacy imports stay lightweight."""
+    from mlops.cli import main
+
+    return main(argv)
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Return the legacy train-only parser for callers that still use it."""
     parser = argparse.ArgumentParser(description="Run the churn-prediction training pipeline.")
     add_common_args(parser)
+    parser.add_argument("--n-samples", type=int, default=None)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    cfg: Config = load_config(args)
-    logger = setup_logging(log_file="run.log")
-    logger.info("Config fingerprint: %s", cfg.fingerprint())
-
-    df = generate_customer_data(cfg)
-    train_path, test_path = save_data(df, cfg)
-    summary = train(cfg, train_path, test_path)
-
-    print("\n=== Training summary ===")
-    for k, v in summary.items():
-        print(f"  {k}: {v}")
-    return 0
+    args = list(argv) if argv is not None else sys.argv[1:]
+    if not args or args[0] != "train":
+        args.insert(0, "train")
+    return cli_main(args)
 
 
 if __name__ == "__main__":

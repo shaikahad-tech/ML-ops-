@@ -1,0 +1,44 @@
+# Example Prometheus scrape configuration for the baked-model API.
+# Mount the API key as a file at /etc/prometheus/secrets/mlops-api-key in the
+# Prometheus container. The file must contain only the key (Prometheus adds the
+# Bearer scheme); do not commit it. Adjust the namespace for your cluster.
+#
+# The two jobs are intentional: Argo's SLO queries filter job="mlops-api-canary"
+# so stable ReplicaSet traffic cannot make a canary look healthy.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: mlops-api
+    metrics_path: /metrics
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+            - mlops
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name]
+        regex: mlops-api
+        action: keep
+      - source_labels: [__meta_kubernetes_endpoint_port_name]
+        regex: http
+        action: keep
+    authorization:
+      credentials_file: /etc/prometheus/secrets/mlops-api-key
+
+  - job_name: mlops-api-canary
+    metrics_path: /metrics
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+            - mlops
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name]
+        regex: mlops-api-canary
+        action: keep
+      - source_labels: [__meta_kubernetes_endpoint_port_name]
+        regex: http
+        action: keep
+    authorization:
+      credentials_file: /etc/prometheus/secrets/mlops-api-key

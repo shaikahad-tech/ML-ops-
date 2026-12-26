@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Churn — MLOps Prediction System</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,700;0,800;0,900;1,400;1,700;1,900&family=Source+Serif+4:ital,wght@0,300;0,400;0,500;0,600;1,400;1,500&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <script>document.documentElement.classList.add('js');</script>
   <style>
     :root {
       --background: #FFFFFF;
@@ -19,9 +18,9 @@
       --border-light: #E5E5E5;
       --card: #FFFFFF;
       --card-foreground: #000000;
-      --font-display: "Playfair Display", Georgia, serif;
-      --font-body: "Source Serif 4", Georgia, serif;
-      --font-mono: "JetBrains Mono", "Courier New", monospace;
+      --font-display: Georgia, "Times New Roman", serif;
+      --font-body: Georgia, "Times New Roman", serif;
+      --font-mono: "SFMono-Regular", Consolas, "Courier New", monospace;
     }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; -webkit-font-smoothing: antialiased; }
@@ -155,13 +154,17 @@
     .section-header .lead { font-size: 1.25rem; color: var(--muted-foreground); max-width: 32rem; }
     .skip-link { position: absolute; top: -100px; left: 0; background: var(--foreground); color: var(--background); padding: 1rem 2rem; font-family: var(--font-mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; z-index: 200; transition: top 0.1s; }
     .skip-link:focus { top: 0; outline: 3px solid var(--background); outline-offset: 3px; }
-    .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.3s, transform 0.3s; }
-    .reveal.visible { opacity: 1; transform: translateY(0); }
-    @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } .status-dot.loading { animation: none; } * { transition: none !important; } }
+    .reveal { opacity: 1; transform: none; }
+    .js .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.3s, transform 0.3s; }
+    .js .reveal.visible { opacity: 1; transform: translateY(0); }
+    @media (prefers-reduced-motion: reduce) { .js .reveal { opacity: 1; transform: none; transition: none; } .status-dot.loading { animation: none; } * { transition: none !important; } }
   </style>
 </head>
 <body>
   <a href="#main" class="skip-link">Skip to content</a>
+  <noscript>
+    <div class="error-banner active" role="alert">JavaScript is disabled. You can still use the <a href="/docs">API documentation</a>.</div>
+  </noscript>
   <nav>
     <div class="container nav-inner">
       <a href="/" class="nav-brand">Churn<span class="italic" style="font-style:italic;font-weight:400;">.</span></a>
@@ -169,15 +172,15 @@
         <a href="#predict">Predict</a>
         <a href="#architecture">Architecture</a>
         <a href="#cli">CLI</a>
-        <a href="/docs">API Docs</a>
+        <a href="#predict">Prediction API</a>
       </div>
-      <div class="nav-status">
-        <span class="status-dot loading" id="statusDot"></span>
+      <div class="nav-status" role="status" aria-live="polite">
+        <span class="status-dot loading" id="statusDot" aria-hidden="true"></span>
         <span id="statusText">CHECKING</span>
       </div>
     </div>
   </nav>
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="hero">
       <div class="container">
         <div class="hero-label">MLOps / Customer Churn Prediction</div>
@@ -197,8 +200,9 @@
         <div class="predict-grid">
           <div class="form-card reveal">
             <div class="form-card-header"><h3>Customer Features</h3><span class="label">INPUT</span></div>
-            <div class="error-banner" id="errorBanner"><div class="label">ERROR</div><span id="errorText"></span></div>
+            <div class="error-banner" id="errorBanner" role="alert" aria-live="assertive" aria-atomic="true"><div class="label">ERROR</div><span id="errorText"></span></div>
             <form id="predictForm">
+              <div class="form-group"><label for="api_key">API key (if required)</label><input type="password" id="api_key" name="api_key" autocomplete="off" placeholder="Enter only for this session"></div>
               <div class="form-row">
                 <div class="form-group"><label for="tenure_months">Tenure (months)</label><input type="number" id="tenure_months" name="tenure_months" min="0" max="72" value="3" required></div>
                 <div class="form-group"><label for="num_products">Products</label><input type="number" id="num_products" name="num_products" min="1" max="20" value="1" required></div>
@@ -217,9 +221,9 @@
               </div>
             </form>
           </div>
-          <div class="result-panel reveal" id="resultPanel">
+          <div class="result-panel reveal" id="resultPanel" aria-live="polite" aria-atomic="true">
             <div class="result-empty" id="resultEmpty">
-              <div class="result-empty-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg></div>
+              <div class="result-empty-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg></div>
               <p>Awaiting input</p>
             </div>
             <div class="result-display" id="resultDisplay">
@@ -244,9 +248,12 @@
         </div>
       </div>
       <div class="container stats-grid" style="position:relative;z-index:1;">
-        <div class="stat reveal"><div class="stat-value" id="statAccuracy">0.85</div><div class="stat-label">Accuracy</div></div>
-        <div class="stat reveal"><div class="stat-value" id="statF1">0.86</div><div class="stat-label">F1 Score</div></div>
-        <div class="stat reveal"><div class="stat-value" id="statAuc">0.86</div><div class="stat-label">ROC AUC</div></div>
+        <div class="stat reveal"><div class="stat-value" id="statModelName">—</div><div class="stat-label">Model</div></div>
+        <div class="stat reveal"><div class="stat-value" id="statModelVersion">—</div><div class="stat-label">Version</div></div>
+        <div class="stat reveal"><div class="stat-value" id="statModelAlias">—</div><div class="stat-label">Alias</div></div>
+      </div>
+      <div class="container" style="position:relative;z-index:1;">
+        <p class="stat-label" id="metricTags" aria-live="polite">Metric tags: loading…</p>
       </div>
     </section>
     <hr class="section-divider">
@@ -255,15 +262,15 @@
         <div class="section-header reveal">
           <div class="label">03 / System Design</div>
           <h2>The <span class="italic">architecture</span></h2>
-          <p class="lead">Six modules. One pipeline. Zero external dependencies.</p>
+          <p class="lead">Six modules. One reproducible pipeline.</p>
         </div>
         <div class="arch-grid">
           <div class="arch-card reveal"><div class="arch-card-num">01</div><h4>Data Generation</h4><p>Synthetic customer records with a logistic churn signal. 5,000 rows, calibrated to a 26.5% positive rate.</p><span class="mono-tag">mlops/data/generate.py</span></div>
-          <div class="arch-card reveal"><div class="arch-card-num">02</div><h4>Preprocessing</h4><p>ColumnTransformer with StandardScaler for numerics and OneHotEncoder for categoricals. Wrapped in a single Pipeline.</p><span class="mono-tag">mlops/data/preprocess.py</span></div>
+          <div class="arch-card reveal"><div class="arch-card-num">02</div><h4>Preprocessing</h4><p>ColumnTransformer with median/most-frequent imputation, StandardScaler for numerics, and OneHotEncoder for categoricals. Wrapped in a single Pipeline.</p><span class="mono-tag">mlops/data/preprocess.py</span></div>
           <div class="arch-card reveal"><div class="arch-card-num">03</div><h4>Training</h4><p>RandomForestClassifier with balanced subsample weights. Hyperparameters driven entirely by YAML config.</p><span class="mono-tag">mlops/train.py</span></div>
           <div class="arch-card reveal"><div class="arch-card-num">04</div><h4>Experiment Tracking</h4><p>MLflow logs params, metrics, and model artifacts. Models are registered to the Model Registry for versioning.</p><span class="mono-tag">mlflow + registry</span></div>
-          <div class="arch-card reveal"><div class="arch-card-num">05</div><h4>Serving</h4><p>FastAPI loads the latest registered model. The same Pipeline artifact guarantees train/serve parity.</p><span class="mono-tag">mlops/serving/app.py</span></div>
-          <div class="arch-card reveal"><div class="arch-card-num">06</div><h4>CI / CD</h4><p>GitHub Actions runs tests on Python 3.11 and 3.12, a training smoke test, and Ruff lint on every push.</p><span class="mono-tag">.github/workflows/ci.yml</span></div>
+          <div class="arch-card reveal"><div class="arch-card-num">05</div><h4>Serving</h4><p>FastAPI serves a verified baked Pipeline in production, or resolves an authenticated registry alias in development. Train/serve parity is preserved.</p><span class="mono-tag">mlops/serving/app.py</span></div>
+          <div class="arch-card reveal"><div class="arch-card-num">06</div><h4>CI / CD</h4><p>GitHub Actions runs Python 3.12 tests and lint, real container readiness/prediction smoke tests, and deployment manifest validation on every push.</p><span class="mono-tag">.github/workflows/ci.yml</span></div>
         </div>
       </div>
     </section>
@@ -277,15 +284,15 @@
         </div>
         <div class="cli-block reveal">
           <div class="comment"># Install</div>
-          <div><span class="prompt">$</span> <span class="cmd">pip install -r requirements.txt && pip install -e .</span></div>
+          <div><span class="prompt">$</span> <span class="cmd">uv sync --frozen --extra dev</span></div>
           <br>
           <div class="comment"># Train the model</div>
-          <div><span class="prompt">$</span> <span class="cmd">python run.py train --config configs/default.yaml</span></div>
+          <div><span class="prompt">$</span> <span class="cmd">uv run --frozen mlops train --config configs/default.yaml</span></div>
           <div class="output">Generated 5000 rows | churn rate=0.265</div>
-          <div class="output">Training complete | f1=0.861 | roc_auc=0.858</div>
+          <div class="output">Training complete | metrics logged to MLflow</div>
           <br>
           <div class="comment"># Serve the API</div>
-          <div><span class="prompt">$</span> <span class="cmd">python run.py serve --port 8000</span></div>
+          <div><span class="prompt">$</span> <span class="cmd">uv run --frozen mlops serve --port 8000</span></div>
           <div class="output">Uvicorn running on http://0.0.0.0:8000</div>
         </div>
       </div>
@@ -299,40 +306,174 @@
           <div class="footer-brand">Churn<span class="italic">.</span></div>
           <p class="footer-desc">A production-style MLOps project for customer churn prediction. Self-contained, reproducible, and built with scikit-learn, MLflow, and FastAPI.</p>
         </div>
-        <div class="footer-col"><h5>System</h5><ul><li><a href="#predict">Predict</a></li><li><a href="#architecture">Architecture</a></li><li><a href="#cli">CLI</a></li><li><a href="/docs">API Docs</a></li></ul></div>
+        <div class="footer-col"><h5>System</h5><ul><li><a href="#predict">Predict</a></li><li><a href="#architecture">Architecture</a></li><li><a href="#cli">CLI</a></li><li><a href="#predict">Prediction API</a></li></ul></div>
         <div class="footer-col"><h5>Stack</h5><ul><li><a href="https://scikit-learn.org" target="_blank" rel="noopener">scikit-learn</a></li><li><a href="https://mlflow.org" target="_blank" rel="noopener">MLflow</a></li><li><a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a></li><li><a href="https://docker.com" target="_blank" rel="noopener">Docker</a></li></ul></div>
       </div>
-      <div class="footer-bottom"><span>&copy; 2026 Churn MLOps</span><span>v0.1.0</span></div>
+      <div class="footer-bottom"><span>&copy; 2026 Churn MLOps</span><span>v0.2.0</span></div>
     </div>
   </footer>
   <script>
+    const form = document.getElementById('predictForm');
+    const predictBtn = document.getElementById('predictBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const resultPanel = document.getElementById('resultPanel');
+    const resultEmpty = document.getElementById('resultEmpty');
+    const resultDisplay = document.getElementById('resultDisplay');
+    const resultProb = document.getElementById('resultProb');
+    const resultLabel = document.getElementById('resultLabel');
+    const resultVersion = document.getElementById('resultVersion');
+    const resultLatency = document.getElementById('resultLatency');
+    const errorBanner = document.getElementById('errorBanner');
+    const errorText = document.getElementById('errorText');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const statModelName = document.getElementById('statModelName');
+    const statModelVersion = document.getElementById('statModelVersion');
+    const statModelAlias = document.getElementById('statModelAlias');
+    const metricTags = document.getElementById('metricTags');
+    const apiKeyInput = document.getElementById('api_key');
+    const apiHeaders = () => ({
+      'Content-Type': 'application/json',
+      ...(apiKeyInput.value ? { 'X-API-Key': apiKeyInput.value } : {}),
+    });
+
+    const setOnlineStatus = (online) => {
+      statusDot.classList.remove('loading');
+      statusText.textContent = online ? 'ONLINE' : 'OFFLINE';
+    };
+
+    const formatApiError = (payload, status) => {
+      const detail = payload && payload.detail;
+      if (Array.isArray(detail)) {
+        const messages = detail.map((item) => {
+          if (!item || typeof item !== 'object') return 'Invalid input';
+          const location = Array.isArray(item.loc)
+            ? item.loc.filter((part) => part !== 'body').join('.')
+            : '';
+          const message = item.msg || 'Invalid value';
+          return location ? `${location}: ${message}` : message;
+        });
+        return messages.join('; ') || `Invalid request (HTTP ${status})`;
+      }
+      if (typeof detail === 'string') return detail;
+      return `Request failed (HTTP ${status})`;
+    };
+
+    const loadModelInfo = async () => {
+      try {
+        const res = apiKeyInput.value
+          ? await fetch('/model/info', { headers: apiHeaders() })
+          : await fetch('/model/info');
+        if (!res.ok) {
+          statModelName.textContent = 'Unavailable';
+          statModelVersion.textContent = '—';
+          statModelAlias.textContent = '—';
+          metricTags.textContent = 'Metric tags: unavailable';
+          return;
+        }
+        const info = await res.json();
+        statModelName.textContent = info.model_name || '—';
+        statModelVersion.textContent = info.model_version || '—';
+        statModelAlias.textContent = info.model_alias || '—';
+        const tags = Array.isArray(info.metric_tags) ? info.metric_tags : [];
+        metricTags.textContent = tags.length
+          ? `Metric tags: ${tags.join(', ')}`
+          : 'Metric tags: unavailable';
+      } catch {
+        statModelName.textContent = 'Unavailable';
+        statModelVersion.textContent = '—';
+        statModelAlias.textContent = '—';
+        metricTags.textContent = 'Metric tags: unavailable';
+      }
+    };
+
     (async () => {
-      const dot = document.getElementById('statusDot'), text = document.getElementById('statusText');
-      try { const res = await fetch('/health'); if (res.ok) { dot.classList.remove('loading'); text.textContent = 'ONLINE'; } else { text.textContent = 'OFFLINE'; } }
-      catch { dot.classList.remove('loading'); text.textContent = 'OFFLINE'; }
+      try {
+        const res = await fetch('/ready');
+        if (res.ok) {
+          setOnlineStatus(true);
+          await loadModelInfo();
+        } else {
+          setOnlineStatus(false);
+          metricTags.textContent = 'Metric tags: model unavailable';
+        }
+      } catch {
+        setOnlineStatus(false);
+        metricTags.textContent = 'Metric tags: unavailable';
+      }
     })();
-    const form = document.getElementById('predictForm'), predictBtn = document.getElementById('predictBtn'), resetBtn = document.getElementById('resetBtn'), resultPanel = document.getElementById('resultPanel'), resultEmpty = document.getElementById('resultEmpty'), resultDisplay = document.getElementById('resultDisplay'), resultProb = document.getElementById('resultProb'), resultLabel = document.getElementById('resultLabel'), resultVersion = document.getElementById('resultVersion'), resultLatency = document.getElementById('resultLatency'), errorBanner = document.getElementById('errorBanner'), errorText = document.getElementById('errorText');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault(); predictBtn.disabled = true; predictBtn.textContent = 'Scoring...'; errorBanner.classList.remove('active');
-      const payload = { tenure_months: parseInt(form.tenure_months.value), monthly_charges: parseFloat(form.monthly_charges.value), total_charges: parseFloat(form.total_charges.value), num_support_calls: parseInt(form.num_support_calls.value), num_products: parseInt(form.num_products.value), contract_type: form.contract_type.value, internet_service: form.internet_service.value, payment_method: form.payment_method.value };
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      predictBtn.disabled = true;
+      predictBtn.textContent = 'Scoring...';
+      errorBanner.classList.remove('active');
+      const payload = {
+        tenure_months: form.tenure_months.valueAsNumber,
+        monthly_charges: form.monthly_charges.valueAsNumber,
+        total_charges: form.total_charges.valueAsNumber,
+        num_support_calls: form.num_support_calls.valueAsNumber,
+        num_products: form.num_products.valueAsNumber,
+        contract_type: form.contract_type.value,
+        internet_service: form.internet_service.value,
+        payment_method: form.payment_method.value,
+      };
       const start = performance.now();
       try {
-        const res = await fetch('/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const res = await fetch('/predict', {
+          method: 'POST',
+          headers: apiHeaders(),
+          body: JSON.stringify(payload),
+        });
         const elapsed = Math.round(performance.now() - start);
-        if (!res.ok) { const err = await res.json().catch(() => ({ detail: 'Request failed' })); throw new Error(err.detail || `HTTP ${res.status}`); }
-        const data = await res.json(); const pct = (data.churn_probability * 100).toFixed(2);
+        if (!res.ok) {
+          const err = await res.json().catch(() => null);
+          throw new Error(formatApiError(err, res.status));
+        }
+        const data = await res.json();
+        await loadModelInfo();
+        const probability = Number(data.churn_probability);
+        const pct = (probability * 100).toFixed(2);
         resultProb.innerHTML = `${pct}<span class="percent">%</span>`;
         resultLabel.textContent = data.churn_label === 1 ? 'Likely to churn' : 'Likely to stay';
-        resultVersion.textContent = data.model_version; resultLatency.textContent = `${elapsed}ms`;
-        if (data.churn_probability >= 0.5) { resultPanel.classList.add('inverted'); } else { resultPanel.classList.remove('inverted'); }
-        resultEmpty.style.display = 'none'; resultDisplay.classList.add('active');
-      } catch (err) { errorText.textContent = err.message; errorBanner.classList.add('active'); }
-      finally { predictBtn.disabled = false; predictBtn.innerHTML = 'Predict <span>&rarr;</span>'; }
+        resultVersion.textContent = data.model_version;
+        resultLatency.textContent = Number.isFinite(data.latency_ms)
+          ? `${data.latency_ms}ms`
+          : `${elapsed}ms`;
+        resultPanel.classList.toggle('inverted', probability >= 0.5);
+        resultEmpty.style.display = 'none';
+        resultDisplay.classList.add('active');
+      } catch (err) {
+        errorText.textContent = err instanceof Error ? err.message : 'Request failed';
+        errorBanner.classList.add('active');
+      } finally {
+        predictBtn.disabled = false;
+        predictBtn.innerHTML = 'Predict <span>&rarr;</span>';
+      }
     });
-    resetBtn.addEventListener('click', () => { form.reset(); resultEmpty.style.display = 'flex'; resultDisplay.classList.remove('active'); resultPanel.classList.remove('inverted'); errorBanner.classList.remove('active'); });
+
+    resetBtn.addEventListener('click', () => {
+      form.reset();
+      resultEmpty.style.display = 'flex';
+      resultDisplay.classList.remove('active');
+      resultPanel.classList.remove('inverted');
+      errorBanner.classList.remove('active');
+    });
+
     const reveals = document.querySelectorAll('.reveal');
-    const observer = new IntersectionObserver((entries) => { entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); } }); }, { threshold: 0.1 });
-    reveals.forEach(el => observer.observe(el));
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.1 });
+      reveals.forEach((el) => observer.observe(el));
+    } else {
+      reveals.forEach((el) => el.classList.add('visible'));
+    }
   </script>
 </body>
 </html>

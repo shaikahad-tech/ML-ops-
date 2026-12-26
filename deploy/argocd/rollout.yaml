@@ -1,0 +1,119 @@
+# Apply this INSTEAD of the base Deployment/HPA. Reuse the base Service and
+# Ingress (or the identical copies in service.yaml/ingress.yaml), and add the
+# canary Service. Argo manages stable/canary selectors and NGINX traffic split.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: mlops-api-canary
+  labels:
+    app: mlops-api
+    app.kubernetes.io/name: mlops-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: mlops-platform
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: mlops-api
+  strategy:
+    canary:
+      stableService: mlops-api
+      canaryService: mlops-api-canary
+      trafficRouting:
+        nginx:
+          stableIngress: mlops-api
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        - setWeight: 20
+        - pause: { duration: 5m }
+        - setWeight: 40
+        - pause: { duration: 5m }
+        - setWeight: 60
+        - pause: { duration: 5m }
+        - setWeight: 80
+        - pause: { duration: 5m }
+        - setWeight: 100
+      analysis:
+        templates:
+          - templateName: mlops-api-slo
+        startingStep: 1
+  template:
+    metadata:
+      labels:
+        app: mlops-api
+        app.kubernetes.io/name: mlops-api
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: mlops-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: mlops-api:0.2.0
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: MLOPS_ENV
+              value: production
+            - name: MLOPS_MODEL_PATH
+              value: /app/model
+            - name: MLOPS_REQUIRE_MODEL_MANIFEST
+              value: "true"
+            - name: MLOPS_REQUIRE_AUTH
+              value: "true"
+            - name: MLOPS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-api-credentials
+                  key: api-key
+            - name: MLOPS_RATE_LIMIT_PER_MINUTE
+              value: "60"
+            - name: MLOPS_DISABLE_DOCS
+              value: "true"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

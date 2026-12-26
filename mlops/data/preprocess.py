@@ -1,16 +1,12 @@
-"""Feature engineering and preprocessing pipeline.
-
-Builds a scikit-learn ``ColumnTransformer`` that handles numeric scaling and
-categorical one-hot encoding, then wraps it with the estimator into a single
-``Pipeline``. The same pipeline is fit on training data and reused for serving,
-which guarantees train/serve feature parity.
-"""
+"""Shared preprocessing pipeline for training and serving."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -23,25 +19,25 @@ NUMERIC_FEATURES: list[str] = [
     "num_support_calls",
     "num_products",
 ]
-
 CATEGORICAL_FEATURES: list[str] = [
     "contract_type",
     "internet_service",
     "payment_method",
 ]
-
 TARGET = "churn"
 
 
 def build_preprocessor() -> ColumnTransformer:
-    """Return the feature-processing ``ColumnTransformer``."""
+    """Impute, scale, and encode features without train/serve skew."""
     numeric_pipe = Pipeline(
         steps=[
+            ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
         ]
     )
     categorical_pipe = Pipeline(
         steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
             ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
         ]
     )
@@ -55,7 +51,7 @@ def build_preprocessor() -> ColumnTransformer:
 
 
 def build_model(cfg: Config) -> Pipeline:
-    """Build the full training pipeline: preprocessor + estimator."""
+    """Build the complete preprocessing and estimator pipeline."""
     model_cfg = cfg.model
     estimator = RandomForestClassifier(
         n_estimators=model_cfg.n_estimators,
@@ -74,8 +70,12 @@ def build_model(cfg: Config) -> Pipeline:
     )
 
 
-def split_features_target(df: pd.DataFrame):
-    """Separate the feature matrix from the target column."""
+def split_features_target(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Separate features/target and normalize missing values for imputers."""
     X = df[NUMERIC_FEATURES + CATEGORICAL_FEATURES].copy()
+    for column in NUMERIC_FEATURES:
+        X[column] = pd.to_numeric(X[column], errors="coerce")
+    for column in CATEGORICAL_FEATURES:
+        X[column] = X[column].where(X[column].notna(), np.nan)
     y = df[TARGET].copy()
     return X, y

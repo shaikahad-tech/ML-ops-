@@ -1,0 +1,47 @@
+{{- if .Values.ingress.enabled }}
+  {{- if not .Values.ingress.tls }}{{ fail "ingress TLS is required" }}{{ end }}
+  {{- range .Values.ingress.hosts }}
+    {{- range .paths }}
+      {{- if eq .path "/metrics" }}{{ fail "metrics must be scraped internally, not exposed through ingress" }}{{ end }}
+      {{- if and (ne .pathType "Exact") (hasPrefix .path "/metrics") }}{{ fail "ingress prefixes must not expose /metrics" }}{{ end }}
+    {{- end }}
+  {{- end }}
+  {{- range $key, $_ := .Values.ingress.annotations }}
+    {{- if has $key (list "nginx.ingress.kubernetes.io/ssl-redirect" "nginx.ingress.kubernetes.io/force-ssl-redirect" "nginx.ingress.kubernetes.io/proxy-body-size") }}{{ fail "TLS redirect and body-size annotations are managed by the chart" }}{{ end }}
+  {{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "mlops-api.fullname" . }}
+  labels:
+    {{- include "mlops-api.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    # Required values are rendered last and protected from overrides above.
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .name | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "mlops-api.fullname" $ }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}

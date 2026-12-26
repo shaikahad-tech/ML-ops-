@@ -1,0 +1,19 @@
+{{- if .Values.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "mlops-api.fullname" . }}
+  labels:
+    {{- include "mlops-api.labels" . | nindent 4 }}
+spec:
+  {{- if and .Values.pdb.enabled (not .Values.pdb.minAvailable) (not .Values.pdb.maxUnavailable) }}{{ fail "pdb.minAvailable or pdb.maxUnavailable is required" }}{{ end }}
+  {{- if and .Values.pdb.enabled .Values.pdb.minAvailable .Values.pdb.maxUnavailable }}{{ fail "configure only one of pdb.minAvailable and pdb.maxUnavailable" }}{{ end }}
+  {{- if .Values.pdb.minAvailable }}
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ .Values.pdb.maxUnavailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mlops-api.selectorLabels" . | nindent 6 }}
+{{- end }}

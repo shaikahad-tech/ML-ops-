@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+
+# Python dependencies intentionally use `uv lock --upgrade` plus regenerated
+# hashed exports instead of Dependabot pip PRs: Dependabot cannot update the
+# canonical uv.lock and its lockfile/hash exports atomically.

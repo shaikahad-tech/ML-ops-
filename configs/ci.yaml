@@ -17,6 +17,7 @@ model:
   min_samples_leaf: 1
   random_state: 42
   class_weight: "balanced_subsample"
+  decision_threshold: 0.5
 
 train:
   experiment_name: "churn-prediction-ci"

@@ -1,23 +1,59 @@
-# Multi-stage Dockerfile for the serving API.
-# Stage 1: train inside the image to produce a model artifact.
-# Stage 2: slim runtime that only serves.
-#
-#   docker build -t churn-api -f Dockerfile.serving .
-#   docker run -p 8000:8000 churn-api
+# syntax=docker/dockerfile:1
+# Build a self-contained serving image: train, promote a quality-gated model,
+# export it with a SHA-256 manifest, and copy only runtime files into stage 2.
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
-FROM python:3.12-slim AS builder
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
-RUN python run.py train --config configs/ci.yaml
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    UV_PYTHON=3.12 \
+    PATH="/app/.venv/bin:$PATH"
 
-FROM python:3.12-slim AS runtime
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY --from=builder /app /app
+
+COPY requirements-build.txt ./
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements-build.txt
+
+COPY pyproject.toml uv.lock README.md LICENSE run.py ./
+COPY mlops ./mlops
+RUN uv sync --frozen --no-dev
+
+COPY configs ./configs
+ARG TRAIN_CONFIG=configs/default.yaml
+RUN python -c 'import os, pathlib; p = pathlib.Path(os.environ["TRAIN_CONFIG"]); assert p.parts and p.parts[0] == "configs" and ".." not in p.parts and p.suffix == ".yaml" and p.is_file(), "TRAIN_CONFIG must be an existing direct configs/*.yaml file"'
+
+# The output directory also relocates the default relative MLflow tracking URI.
+RUN python -m mlops train --config "${TRAIN_CONFIG}" --output-dir /app/artifacts
+RUN python -m mlops promote --config "${TRAIN_CONFIG}" --output-dir /app/artifacts --data /app/artifacts/data/test.csv --source-alias candidate --target-alias champion --min-roc-auc 0.5 --min-f1 0.5
+RUN python -m mlops export --config "${TRAIN_CONFIG}" --output-dir /app/artifacts --source-alias champion --output /app/model
+RUN test -s /app/model/MLmodel && test -s /app/model/SHA256SUMS
+
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    MLOPS_MODEL_PATH=/app/model \
+    MLOPS_REQUIRE_MODEL_MANIFEST=true \
+    MLOPS_DISABLE_DOCS=true \
+    MLOPS_RATE_LIMIT_PER_MINUTE=60
+
+WORKDIR /app
+
+# Reuse the exact frozen environment from the builder; do not copy training
+# artifacts, source control metadata, tests, or the whole builder filesystem.
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/mlops /app/mlops
+COPY --from=builder /app/run.py /app/run.py
+COPY --from=builder /app/model /app/model
+
+RUN useradd --system --uid 10001 --user-group app \
+    && chown -R app:app /app
+
+USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "mlops.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+
+CMD ["python", "-m", "uvicorn", "mlops.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]
